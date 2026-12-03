@@ -1,3 +1,5 @@
+**[PDFCraft Termux Edition](README-TERMUX.md)**
+
 <p align="center">
   <img src="assets/app-icon/pdfcraft-1024.png" alt="PdfCraft's app icon" width="128">
 </p>

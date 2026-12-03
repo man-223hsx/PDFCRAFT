@@ -63,36 +63,31 @@ abstract class CargoNdkBuild : DefaultTask() {
     @get:Inject abstract val execOperations: ExecOperations
     @get:Input abstract val cargo: Property<String>
     @get:Input abstract val workspaceDir: Property<String>
-    @get:Input abstract val ndkDir: Property<String>
     @get:Input abstract val abis: ListProperty<String>
     @get:Input abstract val apiLevel: Property<Int>
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction
     fun build() {
-        val targets = abis.get().flatMap { listOf("-t", it) }
-        val out = outputDir.get().asFile.absolutePath
-        // Reproducible: the library mustn't hold the paths it was built in (panic locations name
-        // source files), so the same commit builds byte-identical here, on CI and on F-Droid's
-        // build server. Encoded flags (0x1f-separated) survive spaces in the paths.
-        val cargoHome = System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() } ?: File(System.getProperty("user.home"), ".cargo").absolutePath
-        val remap = listOf(
-            "--remap-path-prefix=${File(workspaceDir.get()).absolutePath}=/pdfcraft",
-            "--remap-path-prefix=$cargoHome=/cargo",
+        require(abis.get() == listOf("arm64-v8a"))
+
+        val library = File(
+            workspaceDir.get(),
+            "target/aarch64-linux-android/release/libpdfcraft_android.so"
         )
-        execOperations.exec {
-            workingDir(workspaceDir.get())
-            environment("ANDROID_NDK_HOME", ndkDir.get())
-            environment("CARGO_ENCODED_RUSTFLAGS", remap.joinToString("\u001f"))
-            commandLine(
-                listOf(cargo.get(), "ndk") + targets +
-                    listOf("--platform", apiLevel.get().toString(), "-o", out, "build", "--release", "--locked", "-p", "pdfcraft-android", "--lib"),
-            )
+
+        require(library.isFile) {
+            "Compile the Rust library in Termux first"
         }
-        // cargo-ndk copies every shared library cargo left behind (dylib builds of a few
-        // dependencies); the app's library links them statically, so only it ships
-        File(out).walk().filter { it.isFile && it.name != "libpdfcraft_android.so" }.forEach { it.delete() }
+
+        val destination = File(
+            outputDir.get().asFile,
+            "arm64-v8a/libpdfcraft_android.so"
+        )
+
+        library.copyTo(destination, overwrite = true)
     }
+
 }
 
 /** Generates the Kotlin bindings from the library cargo built (UniFFI library mode). */
@@ -233,7 +228,6 @@ abstract class OcrModels : DefaultTask() {
 android {
     namespace = "io.github.artcraftandroid.pdfcraft"
     compileSdk = 37
-    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "io.github.artcraftandroid.pdfcraft"
@@ -262,6 +256,7 @@ android {
             isPseudoLocalesEnabled = true
         }
         release {
+            applicationIdSuffix = ".termux"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -297,7 +292,6 @@ androidComponents {
             description = "Builds libpdfcraft_android.so for $rustAbis"
             cargo.set(cargoExecutable)
             workspaceDir.set(cargoWorkspaceDir.absolutePath)
-            ndkDir.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })
             abis.set(rustAbis)
             apiLevel.set(minApi)
             // cargo knows what changed
